@@ -1,0 +1,63 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: |
+          test -f fuel-log.zip || { echo "fuel-log.zip is not in the repo root"; exit 1; }
+          unzip -q fuel-log.zip
+          ls fuel-log
+
+      - name: Escape apostrophes in Android strings
+        working-directory: fuel-log
+        run: |
+          python3 - <<'PY'
+          import re, glob
+          fixed = 0
+          def esc(m):
+              global fixed
+              new = re.sub(r"(?<!\\)'", r"\\'", m.group(2))
+              if new != m.group(2):
+                  fixed += 1
+              return m.group(1) + new + m.group(3)
+          for f in glob.glob('android/app/src/main/res/values*/*.xml'):
+              t = open(f, encoding='utf-8').read()
+              t2 = re.sub(r'(<string[^>]*>)([^<]*)(</string>)', esc, t)
+              if t2 != t:
+                  open(f, 'w', encoding='utf-8').write(t2)
+          print('strings fixed:', fixed)
+          PY
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build APK
+        working-directory: fuel-log
+        run: |
+          npm install
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuel-log-apk
+          path: fuel-log/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
